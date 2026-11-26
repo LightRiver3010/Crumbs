@@ -53,18 +53,30 @@ def render_menu_browser(sources, menus):
     restaurant_sources = grouped[selected]
     items = restaurant_items(restaurant_sources, menus)
     metric_columns = st.columns(2)
-    metric_columns[0].metric("Comparable meals", sum(item["comparable"] for item in items))
-    metric_columns[1].metric("Saved menu listings", len(items))
-    for source in restaurant_sources:
+    metric_columns[0].metric(
+        "Comparable meals",
+        sum(item["comparable"] for item in items),
+        help="Items available with price comparisons on BOTH Uber Eats and DoorDash."
+    )
+    metric_columns[1].metric(
+        "Saved menu listings",
+        len(items),
+        help="Total unique items found for this restaurant across either platform."
+    )
+    st.caption("ℹ️ **Comparable meals** are items verified and available on **both** platforms for side-by-side price comparison. **Saved menu listings** is the total catalog of unique items across both menus (some items may only be on one app).")
+    link_cols = st.columns(len(restaurant_sources))
+    for col, source in zip(link_cols, restaurant_sources):
         rows = menus.get(source["id"], [])
         provider = PROVIDERS.get(source["provider"], source["provider"])
-        with st.container(border=True):
-            st.link_button("Open " + provider, source["url"])
-            timestamps = [r["observed_at"] for r in rows if r.get("observed_at")]
-            st.caption(f"{provider}: {len(rows)} saved items" +
-                       (" | Last scraped: " + timestamp_label(max(timestamps)) if timestamps else " | No successful saved snapshot yet"))
+        timestamps = [r["observed_at"] for r in rows if r.get("observed_at")]
+        with col:
+            st.link_button(f"Open {provider} ↗", source["url"], use_container_width=True)
+            caption_line = f"{len(rows)} saved items"
+            if timestamps:
+                caption_line += " | " + timestamp_label(max(timestamps))
+            st.caption(caption_line)
             if any(r.get("snapshot_status") == "success_partial_coverage" for r in rows):
-                st.caption("Partial coverage: some items or options may be missing.")
+                st.caption("Partial coverage: some items may be missing.")
     if not items:
         st.info("This restaurant has no successful saved snapshot in BigQuery yet.")
         return
@@ -99,13 +111,24 @@ def render_menu_browser(sources, menus):
     rows = []
     for provider in PROVIDERS:
         price = entries[provider]["price_cents"]
+        other_provider = next(p for p in PROVIDERS if p != provider)
+        other_price = entries[other_provider]["price_cents"]
+        diff = price - other_price
+        is_cheaper = diff < 0
+        if diff == 0:
+            diff_label = "Same price"
+        elif diff < 0:
+            diff_label = f"−${abs(diff)/100:.2f} vs other app"
+        else:
+            diff_label = f"+${diff/100:.2f} vs other app"
+
         rows.append({
             "source": PROVIDERS[provider] + " Menu Price",
             "price_cents": price,
             "price": f"${price / 100:.2f}",
-            "difference": "Same price" if prices[0] == prices[1] else
-                         "Lowest price" if price == min(prices) else
-                         f"+${(price - min(prices)) / 100:.2f}",
+            "difference": diff_label,
+            "is_cheaper": is_cheaper,
+            "diff_val": diff,
         })
     st.html(render_table(selected_item["name"], rows))
     st.caption(selected_item["basis"] + ". Menu prices exclude fees, taxes and tips.")

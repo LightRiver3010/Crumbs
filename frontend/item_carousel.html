@@ -2,7 +2,10 @@
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-* {box-sizing:border-box} body {margin:0;font-family:system-ui,sans-serif;color:#252321;background:#fffaf3}
+@import url('https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=Nunito:wght@400;600;700;800&display=swap');
+* {box-sizing:border-box}
+body {margin:0;font-family:'Nunito','Quicksand',system-ui,-apple-system,sans-serif;color:#252321;background:#fffaf3}
+h2, strong {font-family:'Fredoka','Nunito','Quicksand',sans-serif}
 .carousel {display:grid;grid-template-columns:40px minmax(0,1fr) 40px;gap:8px;align-items:center}
 .track {display:flex;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;border-radius:24px}
 .track::-webkit-scrollbar {display:none}
@@ -13,7 +16,7 @@ h2 {font-size:clamp(1.1rem,4vw,1.5rem);text-align:center;margin:5px 0;overflow-w
 .price-row div {text-align:right} strong {font-size:1.55rem} small {display:block;font-size:.75rem;margin-top:3px}
 .higher {color:#b4233c}.lower {color:#197047}.muted,.note {color:#6d6862}
 .muted {font-size:.85rem}.note {font-size:.75rem;line-height:1.4;margin:20px 0 0}
-button {cursor:pointer;background:transparent;color:#8f2439;border:1px solid #dfd8ce}
+button {cursor:pointer;background:transparent;color:#8f2439;border:1px solid #dfd8ce;font-family:'Nunito','Quicksand',sans-serif}
 .arrow {border-radius:50%;width:38px;height:38px;font-size:1.4rem}
 button:focus-visible,.track:focus-visible {outline:3px solid #287c58;outline-offset:2px}
 .dots {display:flex;justify-content:center;flex-wrap:wrap;gap:9px;padding:16px 8px 5px}

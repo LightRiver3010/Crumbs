@@ -37,6 +37,71 @@ def _order_summary(extraction):
     } for order in extraction.orders]
 
 
+
+def review_drafts(selected, drafts, year):
+    """Resolve missing years without changing extraction data or upload identity."""
+    reviewed = []
+    for key, upload in selected.items():
+        if key not in drafts:
+            continue
+        identifier, uri, extraction = drafts[key]
+        result = extraction.model_copy(deep=True)
+        for index, order in enumerate(result.orders):
+            try:
+                result.orders[index] = resolve_missing_years(Extraction(orders=[order]), year).orders[0]
+            except ValueError:
+                result.warnings.append(f"The date {order.order_date_text!r} is not valid in {year}; it remains unknown.")
+        reviewed.append((upload.name, identifier, uri, result))
+    return reviewed
+
+
+def render_review(selected):
+    year = datetime.now(ZoneInfo("America/New_York")).year
+    reviewed = review_drafts(selected, st.session_state.receipt_drafts, year)
+    if not reviewed:
+        return
+    st.subheader("Review your orders")
+    st.caption(f"Orders from all selected screenshots are grouped by date. Dates without a year use {year}; dates with a year stay unchanged.")
+    groups = {}
+    warnings = []
+    for name, identifier, uri, extraction in reviewed:
+        warnings.extend(f"{name}: {warning}" for warning in extraction.warnings)
+        for order, row in zip(extraction.orders, _order_summary(extraction)):
+            row["Screenshot"] = name
+            groups.setdefault(order.order_date, []).append(row)
+    if warnings:
+        with st.expander("Details to review"):
+            for warning in warnings:
+                st.caption(warning)
+    if not groups:
+        st.info("No orders were found in these screenshots. Try another image.")
+        return
+    for day in sorted(groups, key=lambda value: (value is None, -(value.toordinal()) if value else 0)):
+        st.write("**" + (day.strftime("%B %d, %Y") if day else "Unknown date") + "**")
+        st.dataframe(groups[day], hide_index=True, width="stretch")
+    if None in groups:
+        st.caption("Orders with unknown dates can still be saved, but won't contribute to weekday insights.")
+    # Changing the reviewed batch requires a fresh confirmation.
+    signature = hashlib.sha256(repr([(identifier, extraction.model_dump_json()) for _, identifier, _, extraction in reviewed]).encode()).hexdigest()
+    checked = st.checkbox("I checked these extracted orders", key="confirm_batch_" + signature)
+    if st.button("Save confirmed orders", disabled=not checked, key="save_batch_" + signature):
+        failures = []
+        saved = 0
+        for name, identifier, uri, extraction in reviewed:
+            if not extraction.orders:
+                continue
+            try:
+                save(st.session_state.session_id, identifier, uri, extraction)
+                saved += 1
+                st.session_state.refresh_receipts = True
+            except Exception:
+                failures.append(name)
+        if failures:
+            st.info("We couldn't save orders from: " + ", ".join(failures) + ". Please try again. Successfully saved orders are retained.")
+        elif saved:
+            st.success("All reviewed orders have been saved.")
+
+
 def render():
     section_header("COLLECT YOUR CRUMBS", "Your delivery orders", "Upload a few receipts to spot the small habits that add up.")
     st.write("More screenshots = more accurate data")
@@ -47,18 +112,9 @@ def render():
     uploads=st.session_state.get("receipt_uploads",[])
     if uploads:
         st.caption("Selected screenshots: "+", ".join(u.name for u in uploads))
-    if uploads or st.session_state.get("saved_orders"):
-        habit_args={"options": ["Yes", "Usually more", "Usually less"],
-                    "help": "Usually more/less means you normally order more/less often than shown here.",
-                    "key": "ordering_habit"}
-        if "ordering_habit" not in st.session_state:
-            habit_args["index"]=None
-        habit=st.radio("Do these screenshots reflect your normal ordering habits?",**habit_args)
-    else:
-        habit=None
     if uploads:
         selected={hashlib.sha256(u.getvalue()).hexdigest():u for u in uploads}
-        if st.button("Extract orders", disabled=habit is None, use_container_width=True, type="primary"):
+        if st.button("Extract orders", use_container_width=True, type="primary"):
             for key,upload in selected.items():
                 if key in st.session_state.receipt_drafts: continue
                 try:
@@ -74,41 +130,12 @@ def render():
                         type(cause).__name__, code if isinstance(code, int) else "unknown",
                     )
                     _show_extraction_status(upload.name, extraction_error_message(exc) + f" Reference: {reference}.")
-        for key,upload in selected.items():
-            if key not in st.session_state.receipt_drafts: continue
-            identifier,uri,extraction=st.session_state.receipt_drafts[key]
-            with st.expander("Review: "+upload.name,expanded=True):
-                if extraction.warnings:
-                    with st.expander("Details to review"):
-                        for warning in extraction.warnings:
-                            st.caption(warning)
-                st.dataframe(_order_summary(extraction),hide_index=True,width="stretch")
-                st.caption("Dates like Sep 19 are preserved for review. Confirm a year below to fill missing full dates; dates that remain unknown are still saved.")
-                apply_year=st.checkbox("Apply a confirmed year to dates that show only month and day",key="apply_year_"+key)
-                year=None
-                if apply_year:
-                    year=st.number_input("Year for missing-year dates in this screenshot",min_value=2000,max_value=2100,value=datetime.now(ZoneInfo("America/New_York")).year,step=1,key="date_year_"+key)
-                    try:
-                        preview=resolve_missing_years(extraction,int(year))
-                        st.write([{ "Visible date":o.order_date_text, "Date to save":o.order_date.isoformat() if o.order_date else "Unknown" } for o in preview.orders])
-                    except ValueError as exc:
-                        st.info(f"We couldn't preview the dates yet: {exc}")
-                checked=st.checkbox("I checked these extracted orders",key="confirm_"+key)
-                if st.button("Save confirmed orders",disabled=not checked,key="save_"+key):
-                    try:
-                        reviewed=resolve_missing_years(extraction,int(year)) if apply_year else extraction
-                        if any(o.order_date is None for o in reviewed.orders):
-                            st.info("Some dates are still unknown. Those orders will be saved, but they will not contribute to weekday insights.")
-                        save(st.session_state.session_id,identifier,uri,reviewed)
-                        st.session_state.refresh_receipts=True
-                    except Exception:
-                        st.info("We couldn't save these orders yet. Please try again.")
+        render_review(selected)
     if st.button("Refresh my summaries", use_container_width=True): st.session_state.refresh_receipts=True
     if st.session_state.pop("refresh_receipts",False):
         try: st.session_state.saved_orders=read_orders(st.session_state.session_id)
         except Exception: st.info("Your saved summaries are temporarily unavailable. Please try refreshing again.")
     orders=st.session_state.get("saved_orders",[])
     if orders:
-        if habit is None: st.info("Select whether these screenshots reflect your normal ordering habits to view insights.")
-        else: render_insights(orders,habit)
+        render_insights(orders)
     st.caption("Insights cover confirmed uploads in this browser session. Reloading can start a new session. Population benchmarks are deferred.")

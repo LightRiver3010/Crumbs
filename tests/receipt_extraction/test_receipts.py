@@ -1,6 +1,7 @@
 import unittest
 from io import BytesIO
 from unittest.mock import patch, MagicMock
+import httpx
 from PIL import Image
 from pydantic import ValidationError
 from receipt_extraction.schemas import Extraction, Order
@@ -167,6 +168,25 @@ class ReceiptTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             repository.save("s","u","uri",Extraction(orders=[order,order]))
         client.assert_not_called()
+
+    @patch.object(gemini_client.time, "sleep")
+    @patch.dict("os.environ", {"GEMINI_API_KEY": "test-placeholder"})
+    @patch.object(gemini_client.genai, "Client")
+    def test_extract_image_retries_transient_read_error(self, client, mock_sleep):
+        good_response = MagicMock(text='{"orders":[{"restaurant":"Test","total_cents":500}],"warnings":[]}')
+        client.return_value.__enter__.return_value.models.generate_content.side_effect = [
+            httpx.ReadError("connection reset"),
+            good_response,
+        ]
+        result = gemini_client.extract_image(b"png")
+        self.assertEqual(result.orders[0].total_cents, 500)
+        self.assertEqual(client.return_value.__enter__.return_value.models.generate_content.call_count, 2)
+        mock_sleep.assert_called_once_with(1)
+
+    def test_transient_read_error_message(self):
+        message = gemini_client.extraction_error_message(httpx.ReadError("connection reset"))
+        self.assertIn("temporary network error", message)
+        self.assertIn("retry", message.lower())
 
 if __name__ == "__main__":
     unittest.main()

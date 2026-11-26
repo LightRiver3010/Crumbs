@@ -14,6 +14,7 @@ COPY frontend ./frontend
 COPY menu_comparison ./menu_comparison
 COPY receipt_extraction ./receipt_extraction
 COPY shared ./shared
+COPY sql ./sql
 
 EXPOSE 8501
 

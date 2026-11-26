@@ -18,7 +18,6 @@ class PerformanceTests(unittest.TestCase):
             self.assertFalse(app.exception)
             menu.assert_called_once()
             next(b for b in app.button if b.label=="Make a small change").click().run()
-            next(m for m in app.multiselect if "Confirm which" in m.label).select("x").run()
             next(r for r in app.radio if "meal plan" in r.label).set_value("Yes").run()
             app.slider[0].set_value(1).run()
             self.assertFalse(app.exception)

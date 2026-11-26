@@ -7,23 +7,82 @@ from menu_comparison.restaurant import restaurants, restaurant_items, restaurant
 PROVIDERS = {"ubereats": "Uber Eats", "doordash": "DoorDash"}
 
 
-def featured_items(sources, menus):
-    # Round-robin restaurants so one large menu cannot dominate the landing page.
-    groups = []
+def featured_items(sources, menus, max_items=15):
+    # Separate into items with price differences and items with equal prices,
+    # round-robin across restaurants, aiming for ~80% items with differences.
+    diff_groups = []
+    same_groups = []
     for restaurant_sources in restaurants(sources).values():
-        groups.append([
-            {"name": item["name"], "restaurant": restaurant_label(restaurant_sources),
-             "prices": [{"label": label, "price_cents": item["entries"][provider]["price_cents"]}
-                        for provider, label in PROVIDERS.items()],
-             "note": item["basis"], "emoji": "\U0001f37d\ufe0f"}
-            for item in restaurant_items(restaurant_sources, menus) if item["comparable"]
-        ])
-    slides = []
-    while any(groups) and len(slides) < 15:
-        for group in groups:
-            if group and len(slides) < 15:
-                slides.append(group.pop(0))
-    return slides
+        r_name = restaurant_label(restaurant_sources)
+        r_diff = []
+        r_same = []
+        for item in restaurant_items(restaurant_sources, menus):
+            if not item["comparable"]:
+                continue
+            prices = [item["entries"][provider]["price_cents"] for provider in PROVIDERS if provider in item["entries"]]
+            slide = {
+                "name": item["name"],
+                "restaurant": r_name,
+                "prices": [{"label": label, "price_cents": item["entries"][provider]["price_cents"]}
+                           for provider, label in PROVIDERS.items()],
+                "note": item["basis"],
+                "emoji": "\U0001f37d\ufe0f",
+            }
+            if len(prices) == 2 and prices[0] != prices[1]:
+                r_diff.append(slide)
+            else:
+                r_same.append(slide)
+        if r_diff:
+            diff_groups.append(r_diff)
+        if r_same:
+            same_groups.append(r_same)
+
+    # 1. Round-robin diff items across restaurants to maximize diversity
+    diff_slides = []
+    while any(diff_groups):
+        for group in diff_groups:
+            if group:
+                diff_slides.append(group.pop(0))
+
+    # 2. Round-robin same-price items across restaurants
+    same_slides = []
+    while any(same_groups):
+        for group in same_groups:
+            if group:
+                same_slides.append(group.pop(0))
+
+    # Target 80% with differences (e.g. 12 out of 15)
+    target_diff = int(max_items * 0.8)
+    selected_diff = diff_slides[:target_diff]
+    remaining_needed = max_items - len(selected_diff)
+    selected_same = same_slides[:remaining_needed]
+
+    # If extra slots remain (e.g. fewer same items), fill with remaining diffs
+    if len(selected_diff) + len(selected_same) < max_items and len(diff_slides) > len(selected_diff):
+        extra = max_items - (len(selected_diff) + len(selected_same))
+        selected_diff.extend(diff_slides[target_diff:target_diff + extra])
+
+    # Interleave diff items and same items (approx 4 diffs to 1 same)
+    combined = []
+    d_i, s_i = 0, 0
+    while d_i < len(selected_diff) or s_i < len(selected_same):
+        for _ in range(4):
+            if d_i < len(selected_diff):
+                combined.append(selected_diff[d_i])
+                d_i += 1
+        if s_i < len(selected_same):
+            combined.append(selected_same[s_i])
+            s_i += 1
+
+    # Spacing out: smooth out consecutive identical restaurants
+    for i in range(1, len(combined)):
+        if combined[i]["restaurant"] == combined[i - 1]["restaurant"]:
+            for j in range(i + 1, len(combined)):
+                if combined[j]["restaurant"] != combined[i - 1]["restaurant"]:
+                    combined[i], combined[j] = combined[j], combined[i]
+                    break
+
+    return combined[:max_items]
 
 
 def carousel_html(slides):

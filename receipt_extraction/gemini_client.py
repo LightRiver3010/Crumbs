@@ -1,4 +1,6 @@
 """Extract structured data; Gemini never writes to the warehouse."""
+import time
+import httpx
 from google import genai
 from google.genai import types
 from pydantic import ValidationError
@@ -35,14 +37,29 @@ def api_schema():
     return clean(Extraction.model_json_schema())
 
 
+_TRANSIENT_ERRORS = (httpx.TransportError, TimeoutError, ConnectionError)
+_MAX_ATTEMPTS = 3
+
+
 def extract_image(data: bytes) -> Extraction:
     key = secret("GEMINI_API_KEY") or secret("GOOGLE_API_KEY")
     if not key:
         raise ValueError("Gemini credentials are not configured for this deployment.")
-    with genai.Client(api_key=key, http_options=types.HttpOptions(timeout=60000)) as client:
-        response = client.models.generate_content(model=MODEL,
-            contents=[PROMPT, types.Part.from_bytes(data=data, mime_type="image/png")],
-            config=types.GenerateContentConfig(response_mime_type="application/json", response_schema=api_schema(), temperature=0))
+    last_exc = None
+    for attempt in range(1, _MAX_ATTEMPTS + 1):
+        try:
+            with genai.Client(api_key=key, http_options=types.HttpOptions(timeout=60000)) as client:
+                response = client.models.generate_content(model=MODEL,
+                    contents=[PROMPT, types.Part.from_bytes(data=data, mime_type="image/png")],
+                    config=types.GenerateContentConfig(response_mime_type="application/json", response_schema=api_schema(), temperature=0))
+            break
+        except _TRANSIENT_ERRORS as exc:
+            last_exc = exc
+            if attempt == _MAX_ATTEMPTS:
+                raise
+            time.sleep(attempt)
+    else:
+        raise last_exc
     if not response.text:
         raise ValueError("Gemini returned no extraction. Try a clearer screenshot.")
     return Extraction.model_validate_json(response.text)
@@ -81,6 +98,8 @@ def extraction_error_message(exc):
         return "Gemini rejected the request. Check the API key and model/request configuration."
     if isinstance(code, int) and 500 <= code < 600:
         return "Gemini is temporarily unavailable. Retry extraction shortly."
+    if isinstance(exc, _TRANSIENT_ERRORS):
+        return "A temporary network error occurred while reading the response from Gemini. Please retry extraction."
     if stage == "gemini":
         return "The Gemini extraction step failed. Retry extraction and check the server's receipt diagnostic reference if it continues."
     return "Receipt preparation failed unexpectedly. Check the server's receipt diagnostic reference."

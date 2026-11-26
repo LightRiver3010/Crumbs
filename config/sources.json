@@ -323,7 +323,7 @@
       "enabled": true,
       "expected_heading": "Playa Bowls",
       "url": "https://www.doordash.com/store/playa-bowls-amherst-31379824/45129352/?event_type=autocomplete&pickup=false",
-      "store_id": "45129352",
+      "store_id": "31379824",
       "html_only_tested": false,
       "html_only_matches_js": false,
       "restaurant_id": "playa-bowls-amherst"
@@ -345,7 +345,7 @@
       "enabled": true,
       "expected_heading": "Panera Bread",
       "url": "https://www.doordash.com/store/panera-bread-hadley-857903/1244984/?event_type=autocomplete&pickup=false",
-      "store_id": "1244984",
+      "store_id": "857903",
       "html_only_tested": false,
       "html_only_matches_js": false,
       "restaurant_id": "panera-hadley"
