@@ -1,11 +1,20 @@
 hackumass26:
-  target: production
+  target: "{{ env_var('DBT_TARGET', 'production') }}"
   outputs:
     production:
       type: bigquery
       method: "{{ env_var('DBT_BIGQUERY_METHOD', 'oauth') }}"
       project: "{{ env_var('DBT_BIGQUERY_PROJECT', 'hackumass26') }}"
       dataset: "{{ env_var('DBT_BIGQUERY_DATASET', 'analytics') }}"
+      location: "{{ env_var('DBT_BIGQUERY_LOCATION', 'US') }}"
+      threads: 4
+      job_execution_timeout_seconds: 300
+      priority: interactive
+    v2_dev:
+      type: bigquery
+      method: "{{ env_var('DBT_BIGQUERY_METHOD', 'oauth') }}"
+      project: "{{ env_var('DBT_BIGQUERY_PROJECT', 'hackumass26') }}"
+      dataset: "{{ env_var('DBT_BIGQUERY_DATASET', 'crumbs_v2_dev') }}"
       location: "{{ env_var('DBT_BIGQUERY_LOCATION', 'US') }}"
       threads: 4
       job_execution_timeout_seconds: 300

@@ -1,34 +1,62 @@
-"""Curated item matches only; no fuzzy matching or assumed in-store prices."""
+"""Unique normalized-name item comparisons; no fuzzy matching or assumed in-store prices."""
 from datetime import timezone
 from decimal import Decimal, ROUND_HALF_UP
 from html import escape
 from zoneinfo import ZoneInfo
 
-PROVIDERS={"ubereats":"Uber Eats Menu Price","doordash":"DoorDash Menu Price"}
+from menu_comparison.restaurant import (
+    has_unverified_options,
+    index_provider_items,
+    name_key,
+    row_name,
+    row_normalized_name,
+    valid_price,
+)
+
+PROVIDERS = {"ubereats": "Uber Eats Menu Price", "doordash": "DoorDash Menu Price"}
+
+
+def _select_provider_row(match, provider, menu_rows):
+    """Select one unambiguous USD non-starting listing for `provider`."""
+    indexed = index_provider_items(menu_rows)
+    if isinstance(match, dict) and "sources" in match:
+        target = match["sources"][provider]
+        candidates = [r for r in menu_rows if r.get("source_item_id") == target["item_id"]]
+        row = candidates[0] if len(candidates) == 1 else None
+        if row is None or row_name(row) != target.get("expected_name"):
+            return None
+        norm = row_normalized_name(row)
+        if not norm or norm not in indexed["unique"]:
+            return None
+    else:
+        target_name = match if isinstance(match, str) else (match.get("normalized_name") or match.get("name") or "")
+        norm = name_key(target_name)
+        row = indexed["unique"].get(norm) if norm else None
+    if row is None or not valid_price(row) or has_unverified_options(row):
+        return None
+    return row
 
 
 def comparison_rows(match, menus):
-    result=[]
-    for provider,label in PROVIDERS.items():
-        target=match["sources"][provider]
-        candidates=[r for r in menus.get(provider,[]) if r["source_item_id"]==target["item_id"]]
-        row=candidates[0] if len(candidates)==1 else None
-        valid=row is not None and row["item_name"]==target["expected_name"] and row.get("variant") is None and row.get("currency")=="USD" and isinstance(row.get("price_cents"),int) and row["price_cents"]>=0
-        result.append({"source":label,"price_cents":row["price_cents"] if valid else None})
-    prices=[r["price_cents"] for r in result if r["price_cents"] is not None]
+    """Compare one item cleanly across Uber Eats and DoorDash without ambiguous duplicates."""
+    result = []
+    for provider, label in PROVIDERS.items():
+        row = _select_provider_row(match, provider, menus.get(provider, []))
+        result.append({"source": label, "price_cents": row["price_cents"] if row is not None else None})
+    prices = [r["price_cents"] for r in result if r["price_cents"] is not None]
     for row in result:
-        price=row["price_cents"]
-        row["price"]="Unavailable" if price is None else f"${price/100:.2f}"
-        if price is None or len(prices)<2:
-            row["difference"]="Not comparable"
-        elif len(set(prices))==1:
-            row["difference"]="Same price"
-        elif price==min(prices):
-            row["difference"]="Lowest price"
+        price = row["price_cents"]
+        row["price"] = "Unavailable" if price is None else f"${price/100:.2f}"
+        if price is None or len(prices) < 2:
+            row["difference"] = "Not comparable"
+        elif len(set(prices)) == 1:
+            row["difference"] = "Same price"
+        elif price == min(prices):
+            row["difference"] = "Lowest price"
         else:
-            difference=price-min(prices)
-            pct=(Decimal(difference)*100/Decimal(min(prices))).quantize(Decimal('1'),rounding=ROUND_HALF_UP) if min(prices)>0 else None
-            row["difference"]=f"+${difference/100:.2f}"+(f" (+{pct}%)" if pct is not None else "")
+            difference = price - min(prices)
+            pct = (Decimal(difference) * 100 / Decimal(min(prices))).quantize(Decimal("1"), rounding=ROUND_HALF_UP) if min(prices) > 0 else None
+            row["difference"] = f"+${difference/100:.2f}" + (f" (+{pct}%)" if pct is not None else "")
     return result
 
 
@@ -36,7 +64,13 @@ def last_scraped(menus):
     # One honest timestamp: freshness is limited by the older platform snapshot.
     if any(not menus.get(p) for p in PROVIDERS):
         return None
-    return min(min(r["observed_at"] for r in menus[p]) for p in PROVIDERS)
+    timestamps = {
+        p: [r["observed_at"] for r in menus[p] if r.get("observed_at") is not None]
+        for p in PROVIDERS
+    }
+    if any(not timestamps[p] for p in PROVIDERS):
+        return None
+    return min(min(timestamps[p]) for p in PROVIDERS)
 
 
 def timestamp_label(value):

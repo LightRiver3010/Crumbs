@@ -7,8 +7,8 @@ import re
 from urllib.parse import urlsplit
 from bs4 import BeautifulSoup
 
-VERSION = "doordash-flight-v1"
-COVERAGE = "Embedded MenuPageItem records; availability and full variant coverage unverified"
+VERSION = "doordash-flight-v2"
+COVERAGE = "Embedded MenuPageItem records; full menu and variant coverage is a project assumption, not verified"
 PRICE = re.compile(r"^(?:US)?\$([\d,]+\.\d{2})(\+)?$")
 
 
@@ -70,7 +70,12 @@ def parse_menu(html, store_id, expected_heading=None, *, html_only=False):
             if display.startswith("$$"):
                 display = display[1:]
             if not display.strip():
-                rejects.append({"item_id": item_id, "reason": "No displayed price", "severity": "excluded"})
+                rejects.append({
+                    "item_id": item_id,
+                    "reason": "Menu listing has no displayed price",
+                    "severity": "error",
+                    "kind": "missing_price",
+                })
                 continue
             match = PRICE.fullmatch(display)
             if not match:
@@ -87,13 +92,21 @@ def parse_menu(html, store_id, expected_heading=None, *, html_only=False):
                     raise ValueError("Displayed price does not reconcile with monetary fields.")
             fields = record.get("logging", {}).get("fieldsMap", [])
             category = next((v.get("stringValue") for k,v in fields if k=="container_name"), None)
-            item = {"source_item_id":item_id, "item_name":record["name"].strip(),
-                    "price_cents":cents, "category":category,
-                    "price_type":"starting_at" if starting else "displayed",
-                    "variant":"starting_price; options_unverified" if starting else None}
+            item = {
+                "source_item_id": item_id,
+                "item_name": record["name"].strip(),
+                "price_cents": cents,
+                "category": category,
+                "price_kind": "starting_price" if starting else "displayed",
+                "options_metadata": "options_unverified" if starting else None,
+                "variant": None,
+            }
             previous = items.get(item_id)
             if previous:
-                if any(previous[k] != item[k] for k in ("item_name","price_cents","variant")):
+                if any(
+                    previous[k] != item[k]
+                    for k in ("item_name", "price_cents", "price_kind", "options_metadata", "variant")
+                ):
                     conflicts.add(item_id)
                     raise ValueError("Conflicting duplicate item.")
                 if previous["category"] == "Most Ordered" and category != "Most Ordered":

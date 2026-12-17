@@ -17,6 +17,8 @@ def resolve_missing_years(extraction, year):
         if match and match[1].lower() in MONTHS:
             try:
                 order.order_date=date(year,MONTHS[match[1].lower()],int(match[2]))
+                if order.order_at is None and order.date_precision in (None, "unknown"):
+                    order.date_precision="date"
             except ValueError:
                 raise ValueError(f"The visible date {text!r} is invalid in {year}. Correct the date or year.") from None
     return result

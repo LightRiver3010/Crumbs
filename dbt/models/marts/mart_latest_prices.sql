@@ -1,3 +1,5 @@
+{{ config(enabled=(target.name != 'v2_dev')) }}
+
 with ranked as (
     select
         *,

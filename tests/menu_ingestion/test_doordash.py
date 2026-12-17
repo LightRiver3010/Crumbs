@@ -25,12 +25,14 @@ class DoorDashTests(unittest.TestCase):
         self.assertEqual(errors,[])
     def test_starting_price_not_exact(self):
         rows,_,_=parse_menu(html([item(price="$$1.25+",amount=0)]),"1199296")
-        self.assertEqual(rows[0]["price_type"],"starting_at")
-        self.assertIsNotNone(rows[0]["variant"])
-    def test_blank_price_excluded_not_zero(self):
+        self.assertEqual(rows[0]["price_kind"],"starting_price")
+        self.assertEqual(rows[0]["options_metadata"],"options_unverified")
+        self.assertIsNone(rows[0]["variant"])
+    def test_blank_price_fails_listing_not_zero(self):
         rows,errors,_=parse_menu(html([item(),item(id="124",price="")]),"1199296")
         self.assertEqual(len(rows),1)
-        self.assertEqual(errors[0]["severity"],"excluded")
+        self.assertEqual(errors[0]["severity"],"error")
+        self.assertEqual(errors[0]["kind"],"missing_price")
     def test_wrong_store(self):
         with self.assertRaises(ValueError): parse_menu(html([item()]),"1751802")
     def test_wrong_item_store(self):

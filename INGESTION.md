@@ -178,3 +178,25 @@ resume and S3 replay for parser corrections. The final per-source warehouse and
 restaurant UI verification is recorded in `artifacts/home-menu-verification.json`.
 Successful snapshots remain partial-coverage observations; this does not claim
 that every possible customization or checkout-available item was collected.
+
+## v2 Stage-Separated Ingestion & Publication
+
+Under `--backend v2` (targeting `crumbs_v2_dev` by default), capture, candidate
+staging, dbt incremental builds/tests, and transactional publication are decoupled:
+
+```powershell
+# 1. Capture/replay and stage candidates without publishing (preserves observed_at)
+.\.venv\Scripts\python.exe -m menu_ingestion.ingest_menu --source primo-too --replay RUN_UUID --backend v2 --stage-only
+
+# 2. Approve and publish after dbt tests pass (acquires shared warehouse mutation lock)
+.\.venv\Scripts\python.exe -m menu_ingestion.publication --snapshot-id SNAPSHOT_ID --dataset crumbs_v2_dev
+```
+
+- Any detected menu listing missing a usable displayed/base price fails snapshot
+  validation (`failed_listing_count > 0`) and records to `ingestion_attempts`
+  without revoking prior approved snapshots or updating `current_menus`.
+- Starting-at prices record `price_kind = "starting_price"` and
+  `options_metadata = "options_unverified"` rather than overloading `variant`.
+- Manual replays and scheduled Airflow publication/retention tasks share the
+  warehouse serialization lock (`shared/locks.py` locally; `crumbs_warehouse_mutation`
+  1-slot pool in Airflow).

@@ -7,20 +7,24 @@ $bundleRoot = [System.IO.Path]::GetFullPath($OutputPath)
 $dagsRoot = Join-Path $bundleRoot "dags"
 $projectRoot = Join-Path $dagsRoot "project"
 New-Item -ItemType Directory -Path $projectRoot -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $repoRoot "airflow/dags/menu_ingestion.py") -Destination $dagsRoot
+Get-ChildItem -LiteralPath (Join-Path $repoRoot "airflow/dags") -File -Filter "*.py" | ForEach-Object {
+    Copy-Item -LiteralPath $_.FullName -Destination $dagsRoot
+}
 # Explicit file types only: never copy .env, credentials, caches, or build artifacts.
-foreach ($directory in @("menu_ingestion", "shared", "config", "sql")) {
+foreach ($directory in @("menu_ingestion", "menu_comparison", "receipt_extraction", "shared", "config", "sql", "tests")) {
     $sourceRoot = Join-Path $repoRoot $directory
+    if (-not (Test-Path -LiteralPath $sourceRoot)) { continue }
     Get-ChildItem -LiteralPath $sourceRoot -File -Recurse | Where-Object {
-        $_.Extension -in @(".py", ".json", ".sql") -and $_.FullName -notmatch "[\\/]__pycache__[\\/]"
+        $_.Extension -in @(".py", ".json", ".sql", ".yml", ".yaml") -and $_.FullName -notmatch "[\\/]__pycache__[\\/]"
     } | ForEach-Object {
-        $relative = [System.IO.Path]::GetRelativePath($repoRoot, $_.FullName)
+        $relative = $_.FullName.Substring($repoRoot.Length).TrimStart('\', '/')
         $destination = Join-Path $projectRoot $relative
         New-Item -ItemType Directory -Path (Split-Path $destination) -Force | Out-Null
         Copy-Item -LiteralPath $_.FullName -Destination $destination
     }
 }
 $dbtRoot = Join-Path $projectRoot "dbt"
+$dbtSourceRoot = Join-Path $repoRoot "dbt"
 New-Item -ItemType Directory -Path $dbtRoot -Force | Out-Null
 foreach ($file in @("dbt_project.yml", "profiles.yml")) {
     Copy-Item -LiteralPath (Join-Path $repoRoot "dbt/$file") -Destination $dbtRoot
@@ -31,7 +35,7 @@ foreach ($directory in @("models", "tests", "macros", "seeds")) {
         Get-ChildItem -LiteralPath $sourceRoot -File -Recurse | Where-Object {
             $_.Extension -in @(".sql", ".yml", ".yaml", ".csv")
         } | ForEach-Object {
-            $relative = [System.IO.Path]::GetRelativePath((Join-Path $repoRoot "dbt"), $_.FullName)
+            $relative = $_.FullName.Substring($dbtSourceRoot.Length).TrimStart('\', '/')
             $destination = Join-Path $dbtRoot $relative
             New-Item -ItemType Directory -Path (Split-Path $destination) -Force | Out-Null
             Copy-Item -LiteralPath $_.FullName -Destination $destination

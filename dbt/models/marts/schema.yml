@@ -6,11 +6,19 @@ models:
     columns:
       - name: observation_id
         tests:
-          - not_null
-          - unique
+          - not_null:
+              config:
+                enabled: "{{ target.name != 'v2_dev' }}"
+          - unique:
+              config:
+                enabled: "{{ target.name != 'v2_dev' }}"
       - name: price_cents
         tests:
-          - not_null
+          - not_null:
+              config:
+                enabled: "{{ target.name != 'v2_dev' }}"
       - name: age_hours
         tests:
-          - not_null
+          - not_null:
+              config:
+                enabled: "{{ target.name != 'v2_dev' }}"

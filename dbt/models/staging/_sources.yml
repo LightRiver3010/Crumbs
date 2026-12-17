@@ -3,7 +3,7 @@ version: 2
 sources:
   - name: raw
     database: "{{ env_var('DBT_BIGQUERY_PROJECT', 'hackumass26') }}"
-    schema: raw
+    schema: "{{ env_var('DBT_RAW_SCHEMA', 'raw') }}"
     tables:
       - name: menu_observations
         config:
@@ -11,3 +11,12 @@ sources:
           freshness:
             warn_after: {count: 12, period: hour}
             error_after: {count: 48, period: hour}
+  - name: crumbs_v2
+    database: "{{ env_var('DBT_BIGQUERY_PROJECT', 'hackumass26') }}"
+    schema: "{{ env_var('DBT_V2_DATASET', 'crumbs_v2_dev') }}"
+    tables:
+      - name: dim_restaurants
+      - name: menu_snapshots
+      - name: menu_price_candidates
+      - name: current_menus
+      - name: snapshot_expiry_ledger

@@ -1,3 +1,5 @@
+{{ config(enabled=(target.name != 'v2_dev')) }}
+
 select
     observation_id,
     run_id,

@@ -39,7 +39,12 @@ def parse_rendered(html, store_id, expected_heading=None):
             prices = [PRICE.fullmatch(t) for t in texts]
             prices = [p for p in prices if p]
             if texts and texts[0] and not prices and "Priced by add-ons" in texts[1:]:
-                rejects.append({"item_id": item_id, "reason": "Priced by add-ons; no standalone displayed price", "severity": "excluded"})
+                rejects.append({
+                    "item_id": item_id,
+                    "reason": "Menu listing priced by add-ons; no standalone displayed price",
+                    "severity": "error",
+                    "kind": "missing_price",
+                })
                 continue
             if not texts or not texts[0] or PRICE.fullmatch(texts[0]) or len(prices) != 1:
                 raise ValueError("Missing or ambiguous name/price; requires manual review.")
@@ -48,16 +53,22 @@ def parse_rendered(html, store_id, expected_heading=None):
                 raise ValueError("Invalid nonnegative INT64 price.")
             category_heading = card.find_previous("h3")
             item = {
-                "source_item_id": item_id, "item_name": texts[0],
+                "source_item_id": item_id,
+                "item_name": texts[0],
                 "price_cents": cents,
+                "price_kind": "displayed",
+                "options_metadata": None,
+                "variant": None,
                 "category": category_heading.get_text(" ", strip=True) if category_heading else None,
             }
-            if item_id in items and any(items[item_id][k] != item[k] for k in ("item_name", "price_cents")):
+            if item_id in items and any(
+                items[item_id][k] != item[k] for k in ("item_name", "price_cents", "price_kind", "options_metadata", "variant")
+            ):
                 conflicts.add(item_id)
                 raise ValueError("Conflicting duplicate item ID.")
             items[item_id] = item
         except (ValueError, KeyError, TypeError) as exc:
-            rejects.append({"item_id": item_id, "reason": str(exc)})
+            rejects.append({"item_id": item_id, "reason": str(exc), "severity": "error"})
     for item_id in conflicts:
         items.pop(item_id, None)
     if not items:
@@ -111,14 +122,24 @@ def parse_html_only(html, store_id, expected_heading=None):
                     match = PRICE.fullmatch(display)
                     if not match or int(Decimal(match.group(1).replace(",", "")) * 100) != cents:
                         raise ValueError("Embedded price does not reconcile with displayed price.")
-                    item = {"source_item_id":item_id, "item_name":name, "price_cents":cents, "category":category}
+                    item = {
+                        "source_item_id": item_id,
+                        "item_name": name,
+                        "price_cents": cents,
+                        "price_kind": "displayed",
+                        "options_metadata": None,
+                        "variant": None,
+                        "category": category,
+                    }
                     previous = items.get(item_id)
-                    if previous and any(previous[k]!=item[k] for k in ("item_name", "price_cents")):
+                    if previous and any(
+                        previous[k] != item[k] for k in ("item_name", "price_cents", "price_kind", "options_metadata", "variant")
+                    ):
                         conflicts.add(item_id)
                         raise ValueError("Conflicting duplicate item.")
                     items[item_id] = item
                 except (ValueError, KeyError, TypeError) as exc:
-                    rejects.append({"item_id":item_id, "reason":str(exc)})
+                    rejects.append({"item_id": item_id, "reason": str(exc), "severity": "error"})
     for item_id in conflicts:
         items.pop(item_id, None)
     if not items:

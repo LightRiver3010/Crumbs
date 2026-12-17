@@ -6,16 +6,29 @@ models:
     columns:
       - name: observation_id
         tests:
-          - not_null
-          - unique
+          - not_null:
+              config:
+                enabled: "{{ target.name != 'v2_dev' }}"
+          - unique:
+              config:
+                enabled: "{{ target.name != 'v2_dev' }}"
       - name: run_id
         tests:
-          - not_null
+          - not_null:
+              config:
+                enabled: "{{ target.name != 'v2_dev' }}"
       - name: price_cents
         tests:
-          - not_null
+          - not_null:
+              config:
+                enabled: "{{ target.name != 'v2_dev' }}"
       - name: currency
         tests:
           - accepted_values:
               arguments:
                 values: ["USD"]
+              config:
+                enabled: "{{ target.name != 'v2_dev' }}"
+
+  - name: stg_v2_menu_candidates
+    description: Global standardized view over staged v2 candidate rows (never bound to a single runtime snapshot).

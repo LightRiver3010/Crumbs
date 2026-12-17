@@ -7,13 +7,26 @@ from frontend.theme import section_header
 from menu_comparison.catalog import configured_sources, get_catalog
 from menu_comparison.compare import render_table, timestamp_label
 from menu_comparison.restaurant import restaurants, restaurant_label, restaurant_items, table_rows
+import shared.settings as settings
 
 PROVIDERS = {"ubereats": "Uber Eats", "doordash": "DoorDash"}
+CATALOG_CACHE_VERSION = "stage5-v2"
 
 
 @st.cache_data(ttl=900, show_spinner=False)
-def load_catalog(sources):
+def _load_catalog_scoped(sources, backend_scope, cache_version=CATALOG_CACHE_VERSION):
     return get_catalog(sources)
+
+
+def load_catalog(sources, backend_scope=None):
+    scope = backend_scope if backend_scope is not None else (
+        settings.BACKEND_VERSION,
+        settings.active_dataset("raw"),
+    )
+    return _load_catalog_scoped(sources, scope, CATALOG_CACHE_VERSION)
+
+
+load_catalog.clear = _load_catalog_scoped.clear
 
 
 def open_receipts():

@@ -1,197 +1,244 @@
-"""User-controlled receipt facts and two savings routes."""
+"""User-controlled receipt facts, historical savings comparison, and savings routes."""
 from datetime import date, timedelta
-import re
 import streamlit as st
-from receipt_extraction.insights import facts,project_spending,eligible_meals,dining_savings
+from receipt_extraction.insights import facts, project_spending, eligible_meals, dining_savings
+from receipt_extraction.repository import match_configured_restaurant_id
+from receipt_extraction.schemas import canonical_provider
 from frontend.landing import load_catalog
 from menu_comparison.catalog import configured_sources
-from menu_comparison.restaurant import restaurants,restaurant_items,restaurant_label,table_rows,PROVIDERS
+from menu_comparison.receipt_comparison import compare_orders_historically
+from menu_comparison.restaurant import (
+    name_key,
+    restaurants,
+    restaurant_items,
+    restaurant_label,
+    table_rows,
+    PROVIDERS,
+)
 from frontend.theme import section_header
 
 
-def money(cents): return f"${cents/100:,.2f}"
+def money(cents):
+    sign = "-" if cents < 0 else ""
+    return f"{sign}${abs(cents) / 100:,.2f}"
+
 
 def label(o):
-    total=money(o["total_cents"]) if o.get("total_cents") is not None else "Unknown total"
+    total = money(o["total_cents"]) if o.get("total_cents") is not None else "Unknown total"
     return f"{o.get('order_date') or 'Unknown date'} | {o.get('restaurant') or 'Unknown restaurant'} | {total} | {o['order_id'][:6]}"
 
 
-def _provider_key(value):
-    normalized=(value or "").casefold().replace(" ","")
-    if "uber" in normalized:
-        return "ubereats"
-    if "door" in normalized:
-        return "doordash"
-    return None
+def _gap_label(selection):
+    if not selection:
+        return "None"
+    gap = selection.get("day_gap", 0)
+    signed_gap = f"+{gap}d" if gap > 0 else f"{gap}d"
+    return f"{selection.get('observed_date_ny')} ({signed_gap}; {selection.get('freshness_label')})"
 
 
-def _restaurant_key(value, grouped):
-    normalized=(value or "").casefold().strip()
-    if not normalized:
-        return None
-    for key, sources in grouped.items():
-        candidates={restaurant_label(sources).casefold()}
-        candidates.update(source.get("expected_heading","").casefold() for source in sources)
-        if any(normalized in candidate or candidate in normalized for candidate in candidates if candidate):
-            return key
-    return None
-
-
-def optimal_savings(orders, sources, menus):
-    """Estimate savings using current prices without guessing ambiguous matches."""
-    grouped=restaurants(sources)
-    savings=0
-    comparable_lines=0
-    for order in orders:
-        restaurant=_restaurant_key(order.get("restaurant"),grouped)
-        provider=_provider_key(order.get("provider"))
-        if restaurant is None:
-            continue
-        menu_items=restaurant_items(grouped[restaurant],menus)
-        for item in order.get("items",[]):
-            name=(item.get("name") or "").strip().casefold()
-            matches=[menu_item for menu_item in menu_items
-                     if menu_item["name"].casefold()==name and menu_item["comparable"]]
-            if not matches:
-                cleaned = re.sub(r"^\d+\s*x\s*", "", name).strip()
-                cleaned = re.sub(r"\s*\([^)]*\)$", "", cleaned).strip()
-                if cleaned and cleaned != name:
-                    matches=[menu_item for menu_item in menu_items
-                             if menu_item["name"].casefold()==cleaned and menu_item["comparable"]]
-            if len(matches)!=1:
-                continue
-            menu_item=matches[0]
-            prices=[menu_item["entries"][platform]["price_cents"] for platform in ("ubereats","doordash")]
-            selected_provider=provider
-            if selected_provider is None:
-                receipt_price=item.get("price_cents")
-                matching_platforms=[platform for platform in ("ubereats","doordash")
-                                    if receipt_price == menu_item["entries"][platform]["price_cents"]]
-                if len(matching_platforms)==1:
-                    selected_provider=matching_platforms[0]
-                elif len(matching_platforms)==2:
-                    comparable_lines+=1
-                    continue
-            if selected_provider not in ("ubereats","doordash"):
-                continue
-            quantity=item.get("quantity") or 1
-            savings+=max(0,menu_item["entries"][selected_provider]["price_cents"]-min(prices))*quantity
-            comparable_lines+=1
-    return {"savings_cents": savings, "comparable_lines": comparable_lines}
+def optimal_savings(orders, sources=None, menus=None, *, historical_menus=None, persist_cache=False, client=None, dataset=None, project=None):
+    """Compare receipts against historical nearest approved snapshots and confirmed actual paid amounts."""
+    return compare_orders_historically(
+        orders,
+        historical_menus=historical_menus,
+        sources=sources,
+        persist_cache=persist_cache,
+        client=client,
+        dataset=dataset,
+        project=project,
+    )
 
 
 def render_optimal_savings(orders):
-    sources=configured_sources()
+    sources = configured_sources()
     try:
-        menus=load_catalog(sources)
+        result = optimal_savings(orders, sources=sources)
     except Exception:
-        st.info("We couldn't calculate an optimal-order total right now. Your receipt data is still available below.")
+        st.info("We couldn't calculate historical receipt savings right now. Your receipt data is still available below.")
         return
-    result=optimal_savings(orders,sources,menus)
-    st.subheader("Your optimal-order opportunity")
+
+    st.subheader("Your historical actual-paid comparison")
     if not result["comparable_lines"]:
-        st.info("A side-by-side comparison isn't available yet because your receipt items weren't found on both Uber Eats and DoorDash menus for this restaurant. Once both platforms carry the items, your optimal savings will appear here!")
-        st.caption("This is how much you could've saved if you checked Crumbs and ordered optimally each time. It might not be much, but it's free money...")
+        st.info(
+            "A historical comparison isn't available yet because none of your confirmed receipt lines cleanly match unique menu listings on both Uber Eats and DoorDash snapshots for those dates."
+        )
+        for flag in result["red_flags"][:4]:
+            st.caption(flag["message"])
+        st.caption("Comparisons require confirmed restaurant link, provider, order date, integer quantity, `unit`/`line` amount basis, and matching historical snapshots.")
         return
-    st.metric("Could have saved with today's prices",money(result["savings_cents"]))
-    st.write("This is how much you could've saved if you checked Crumbs and ordered optimally each time. It might not be much, but it's free money...")
-    st.caption(f"Based on {result['comparable_lines']} comparable receipt line{'s' if result['comparable_lines'] != 1 else ''}; fees, taxes, tips, promotions and historic price changes are excluded.")
-    if result["savings_cents"]==0:
-        st.success("Congratulations — your comparable orders were already at the best available menu price.")
+
+    savings_cents = result["savings_cents"]
+    metric_label = (
+        "Potential historical savings (actual paid vs. split menu)"
+        if savings_cents >= 0
+        else "Paid less than split menu minimum (promo / discount)"
+    )
+    st.metric(metric_label, money(savings_cents))
+    if savings_cents > 0:
+        st.write(
+            f"Across compared items, you paid **{money(result['actual_compared_cents'])}** vs. "
+            f"**{money(result['cheapest_split_cents'])}** at the cheaper historical delivery menu prices on those dates."
+        )
+    elif savings_cents == 0:
+        st.success("Your compared items matched the best available historical menu prices on those dates.")
+    else:
+        st.info(
+            f"You paid **{money(abs(savings_cents))}** less than the split historical menu minimum "
+            "(likely item promotions, membership discounts, or snapshot timing gaps)."
+        )
+
+    st.caption(
+        f"Compared {result['comparable_lines']} of {result['total_lines']} receipt lines across "
+        f"{result['comparable_orders']} of {result['total_orders']} orders. "
+        "Delivery fees, service fees, taxes, tips, and order-level promos are excluded."
+    )
+
+    seen_flags = set()
+    for flag in result["red_flags"]:
+        msg = flag["message"]
+        if msg in seen_flags:
+            continue
+        seen_flags.add(msg)
+        if flag["severity"] == "warning":
+            st.warning(msg)
+        else:
+            st.info(msg)
+
+    with st.expander("View historical snapshots, coverage & line exclusions"):
+        for order_res in result["order_results"]:
+            ue = order_res["snapshots"].get("ubereats")
+            dd = order_res["snapshots"].get("doordash")
+            st.write(
+                f"**{order_res.get('restaurant') or 'Unknown restaurant'}** "
+                f"({order_res.get('order_date') or 'Unknown date'}) — "
+                f"{order_res['comparable_line_count']}/{order_res['total_lines']} lines compared"
+            )
+            st.caption(
+                f"Uber Eats snapshot: {_gap_label(ue)} | DoorDash snapshot: {_gap_label(dd)}"
+            )
+            if order_res["compared_lines"]:
+                st.dataframe(
+                    [
+                        {
+                            "Item": line["name"],
+                            "Qty": line["quantity"],
+                            "Basis": line["amount_basis"],
+                            "Actual Paid": money(line["actual_line_cents"]),
+                            "UE Menu": money(line["ubereats_unit_cents"]),
+                            "DD Menu": money(line["doordash_unit_cents"]),
+                            "Cheaper Split": money(line["split_baseline_cents"]),
+                            "Signed Diff": money(line["savings_cents"]),
+                        }
+                        for line in order_res["compared_lines"]
+                    ],
+                    hide_index=True,
+                    width="stretch",
+                )
+            if order_res["excluded_lines"]:
+                st.dataframe(
+                    [
+                        {
+                            "Line": exc["line_number"],
+                            "Item": exc["name"],
+                            "Exclusion Reason": exc["reason_label"],
+                        }
+                        for exc in order_res["excluded_lines"]
+                    ],
+                    hide_index=True,
+                    width="stretch",
+                )
 
 
 def keep_same(orders):
-    st.write("Pick an item and see how you could save.")
-    st.caption("Choose a food item from your receipts to compare today's saved Uber Eats and DoorDash menu prices at its restaurant.")
-    sources=configured_sources()
+    st.write("Pick an item to compare today's saved delivery menu prices for your next order.")
+    st.caption("Uses unique normalized names across today's saved Uber Eats and DoorDash menus; never strips sizes or guesses unmatched restaurants.")
+    sources = configured_sources()
     try:
-        menus=load_catalog(sources)
+        menus = load_catalog(sources)
     except Exception:
         st.info("Current comparison prices are temporarily unavailable. Try again later.")
         return
-    grouped=restaurants(sources)
-    restaurant_keys=list(grouped)
+    grouped = restaurants(sources)
+    restaurant_keys = list(grouped)
     if not restaurant_keys:
         st.info("No restaurant menus are available for comparison yet.")
         return
-    item_counts={}
-    item_restaurants={}
+    item_counts = {}
+    item_restaurant_ids = {}
     for order in orders:
-        for item in order.get("items",[]):
-            name=(item.get("name") or "").strip()
-            if not name:
+        rid = order.get("restaurant_id") or match_configured_restaurant_id(order.get("restaurant"), sources=sources)
+        for item in order.get("items", []):
+            name = (item.get("original_name") or item.get("name") or "").strip()
+            item_key = name_key(name)
+            if not item_key:
                 continue
-            item_key=name.casefold()
-            item_counts[item_key]=item_counts.get(item_key,0)+1
-            item_restaurants.setdefault(item_key,{})
-            restaurant_name=(order.get("restaurant") or "").casefold()
-            item_restaurants[item_key][restaurant_name]=item_restaurants[item_key].get(restaurant_name,0)+1
+            item_counts[item_key] = item_counts.get(item_key, 0) + 1
+            if rid:
+                item_restaurant_ids.setdefault(item_key, {})
+                item_restaurant_ids[item_key][rid] = item_restaurant_ids[item_key].get(rid, 0) + 1
     if not item_counts:
         st.info("No food items were visible in the confirmed receipts.")
         return
-    item_keys=sorted(item_counts,key=lambda key:(-item_counts[key],key))
+    item_keys = sorted(item_counts, key=lambda key: (-item_counts[key], key))
     if st.session_state.get("same_food_item") not in item_keys:
-        st.session_state["same_food_item"]=item_keys[0]
-    selected_item=st.selectbox(
+        st.session_state["same_food_item"] = item_keys[0]
+    selected_item = st.selectbox(
         "Food item",
         item_keys,
         format_func=lambda key: next(
-            (item.get("name") for order in orders for item in order.get("items",[])
-             if (item.get("name") or "").strip().casefold()==key),
+            (
+                item.get("original_name") or item.get("name")
+                for order in orders
+                for item in order.get("items", [])
+                if name_key(item.get("original_name") or item.get("name") or "") == key
+            ),
             key,
-        ) + f" ({item_counts[key]} receipt line{'s' if item_counts[key] != 1 else ''})",
+        )
+        + f" ({item_counts[key]} receipt line{'s' if item_counts[key] != 1 else ''})",
         key="same_food_item",
     )
-    extracted_names=item_restaurants.get(selected_item,{})
-    matched_restaurant = None
-    for name in extracted_names:
-        matched_restaurant = _restaurant_key(name, grouped)
-        if matched_restaurant:
-            break
-    if not matched_restaurant:
-        for key in restaurant_keys:
-            label_text = restaurant_label(grouped[key]).casefold()
-            if any(name and (name in label_text or label_text in name) for name in extracted_names):
-                matched_restaurant = key
-                break
-    if not matched_restaurant:
-        matched_restaurant = restaurant_keys[0]
-    restaurant = matched_restaurant
-    st.session_state["same_restaurant"] = restaurant
-    st.write(f"**Restaurant:** {restaurant_label(grouped[restaurant])}")
-    menu_items=restaurant_items(grouped[restaurant],menus)
-    exact=[menu_item for menu_item in menu_items if menu_item["name"].casefold()==selected_item]
+    matched_counts = item_restaurant_ids.get(selected_item, {})
+    matched_restaurant = max(matched_counts, key=matched_counts.get) if len(matched_counts) == 1 else None
+    if matched_restaurant and matched_restaurant in grouped:
+        restaurant = matched_restaurant
+        st.session_state["same_restaurant"] = restaurant
+        st.write(f"**Restaurant:** {restaurant_label(grouped[restaurant])}")
+    else:
+        st.info("Select the restaurant explicitly to compare today's prices (unmatched names are never guessed).")
+        restaurant = st.selectbox(
+            "Restaurant for comparison",
+            restaurant_keys,
+            format_func=lambda key: restaurant_label(grouped[key]),
+            key="same_restaurant",
+        )
+    menu_items = restaurant_items(grouped[restaurant], menus)
+    exact = [menu_item for menu_item in menu_items if menu_item.get("normalized_name") == selected_item]
     if not exact:
-        cleaned = re.sub(r"^\d+\s*x\s*", "", selected_item).strip()
-        cleaned = re.sub(r"\s*\([^)]*\)$", "", cleaned).strip()
-        if cleaned and cleaned != selected_item:
-            exact = [menu_item for menu_item in menu_items if menu_item["name"].casefold() == cleaned]
-    if not exact:
-        st.info("A side-by-side comparison is not available because this item wasn't found on both delivery websites' menus for this restaurant. We need listings from both Uber Eats and DoorDash to compare prices!")
+        st.info("A side-by-side comparison is not available because this exact item name wasn't found on both delivery websites' menus for this restaurant.")
         return
-    choice=exact[0]
+    choice = exact[0]
     if not choice["comparable"]:
         present = [PROVIDERS[p] for p in ("ubereats", "doordash") if p in choice.get("entries", {})]
         missing = [PROVIDERS[p] for p in ("ubereats", "doordash") if p not in choice.get("entries", {})]
         if missing:
-            st.info(f"A side-by-side comparison is not available because '{choice['name']}' was only found on {', '.join(present)}, and not on {', '.join(missing)}. We need the item listed on both websites to show savings!")
+            st.info(f"A side-by-side comparison is not available because '{choice['name']}' was only found on {', '.join(present)}, and not on {', '.join(missing)}.")
         else:
-            st.info(f"A side-by-side comparison is not available because '{choice['name']}' has differing size or variant options across platforms.")
-        st.dataframe(table_rows([choice]),hide_index=True,width="stretch")
+            st.info(f"A side-by-side comparison is not available because '{choice['name']}' has starting-at prices or ambiguous duplicates.")
+        st.dataframe(table_rows([choice]), hide_index=True, width="stretch")
         return
-    st.dataframe(table_rows([choice]),hide_index=True,width="stretch")
-    prices=[choice["entries"][platform]["price_cents"] for platform in ("ubereats","doordash")]
-    if prices[0]==prices[1]:
+    st.dataframe(table_rows([choice]), hide_index=True, width="stretch")
+    prices = [choice["entries"][platform]["price_cents"] for platform in ("ubereats", "doordash")]
+    if prices[0] == prices[1]:
         st.info("They're the same price. Recommendation: choose the platform where you have rewards or a subscription, or check back later.")
         return
-    provider=st.selectbox("Platform used for this order",["Select platform","ubereats","doordash"],key="same_provider")
-    if provider!="Select platform":
-        quantity_args={"min_value": 1, "max_value": 100, "key": "same_quantity"}
+    provider = st.selectbox("Platform used for this order", ["Select platform", "ubereats", "doordash"], key="same_provider")
+    if provider != "Select platform":
+        quantity_args = {"min_value": 1, "max_value": 100, "key": "same_quantity"}
         if "same_quantity" not in st.session_state:
-            quantity_args["value"]=1
-        quantity=st.number_input("Quantity ordered",**quantity_args)
-        savings=(choice["entries"][provider]["price_cents"]-min(prices))*quantity
-        st.metric("Potential savings",money(savings) if savings >= 0 else "No savings")
+            quantity_args["value"] = 1
+        quantity = st.number_input("Quantity ordered", **quantity_args)
+        savings = (choice["entries"][provider]["price_cents"] - min(prices)) * quantity
+        st.metric("Potential savings", money(savings) if savings >= 0 else "No savings")
 
 
 def render(orders):

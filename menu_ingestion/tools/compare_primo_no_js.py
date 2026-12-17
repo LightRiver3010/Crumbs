@@ -12,19 +12,22 @@ from google.cloud import bigquery
 from menu_ingestion.extract_ubereats import parse_menu
 
 from shared.paths import ROOT
+from shared.settings import RAW_DATASET, table_ref
 
 def main():
     load_dotenv(ROOT / ".env")
     config = json.loads((ROOT/"config/sources.json").read_text(encoding="utf-8-sig"))
     cfg = {**config["defaults"], **next(x for x in config["sources"] if x["id"]=="primo-too")}
     client = bigquery.Client(project=cfg["project"])
+    obs_table = table_ref("menu_observations", dataset=RAW_DATASET, project=cfg["project"])
+    runs_table = table_ref("ingestion_runs", dataset=RAW_DATASET, project=cfg["project"])
     params = [bigquery.ScalarQueryParameter("store","STRING",cfg["store_id"]),
               bigquery.ScalarQueryParameter("url","STRING",cfg["url"])]
-    sql = """
+    sql = f"""
     WITH candidate_runs AS (
       SELECT o.run_id, MAX(o.observed_at) AS observed_at
-      FROM `hackumass26.raw.menu_observations` o
-      JOIN `hackumass26.raw.ingestion_runs` r USING(run_id)
+      FROM {obs_table} o
+      JOIN {runs_table} r USING(run_id)
       WHERE o.provider='ubereats' AND o.branch_id=@store AND o.source_url=@url
         AND r.status LIKE 'success%'
       GROUP BY o.run_id
@@ -32,7 +35,7 @@ def main():
       SELECT run_id FROM candidate_runs ORDER BY observed_at DESC, run_id DESC LIMIT 1
     )
     SELECT source_item_id,item_name,price_cents,currency,variant,observed_at,run_id,raw_uri
-    FROM `hackumass26.raw.menu_observations`
+    FROM {obs_table}
     WHERE run_id IN (SELECT run_id FROM latest)
     """
     baseline = [dict(row) for row in client.query(sql,location=cfg["location"],

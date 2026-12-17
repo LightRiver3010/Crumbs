@@ -6,7 +6,7 @@ CONTROL_KEYS={"ordering_habit","insight_orders","delivery_meals","meal_swaps",
               "landing_source","landing_search","landing_restaurant",
               "landing_category","landing_comparable","landing_meal",
               "same_food_item","same_restaurant","same_provider","same_quantity"}
-PREFIXES=("review_","confirm_","apply_year_","date_year_","branch_","platform_","match_","qty_")
+PREFIXES=("review_","confirm_","apply_year_","date_year_","branch_","platform_","match_","qty_","edit_")
 
 def preserve_controls(savings_only=False):
     for key in list(st.session_state):

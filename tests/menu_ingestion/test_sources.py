@@ -20,7 +20,8 @@ class SourceTests(unittest.TestCase):
             return pipeline.load_sources(path)
     def test_two_restaurants_supported(self):
         second = copy.deepcopy(self.config["sources"][0])
-        second.update(id="second-restaurant", expected_heading="Another Restaurant",
+        second.update(id="second-restaurant", restaurant_id="second-restaurant",
+                      expected_heading="Another Restaurant",
                       store_id="11111111-1111-4111-8111-111111111111")
         self.config["sources"].append(second)
         sources = self.load(self.config)
@@ -30,6 +31,12 @@ class SourceTests(unittest.TestCase):
         rows, rejects, _ = pipeline.parse_menu(html, second["store_id"], "Another Restaurant")
         self.assertEqual(len(rows), 1)
         self.assertEqual(rejects, [])
+    def test_duplicate_active_context_rejected(self):
+        second = copy.deepcopy(self.config["sources"][0])
+        second.update(id="primo-too-duplicate", store_id="11111111-1111-4111-8111-111111111111")
+        self.config["sources"].append(second)
+        with self.assertRaises(ValueError):
+            self.load(self.config)
     def test_wrong_heading_rejected(self):
         with self.assertRaises(ValueError):
             pipeline.parse_menu(page(card()), STORE, "Another Restaurant")

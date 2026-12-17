@@ -136,16 +136,50 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual(removed,1)
         self.assertEqual(len(extraction.orders),2)
         self.assertIn("exact duplicate", extraction.warnings[0])
-    def test_optimal_savings_uses_current_lower_platform_price(self):
+    def test_optimal_savings_uses_historical_actual_paid_baseline(self):
         sources=[dict(id=provider,provider=provider,restaurant_id="cafe-amherst",
                       expected_heading="Cafe",fulfillment_mode="DELIVERY")
                  for provider in ("ubereats","doordash")]
-        menus={provider:[{"source_item_id":provider,"item_name":"Pizza","price_cents":price,
-                         "currency":"USD","variant":None}
-                ] for provider,price in (("ubereats",1200),("doordash",1000))}
-        orders=[{"restaurant":"Cafe","provider":"Uber Eats","items":[{"name":"Pizza","quantity":2}]}]
-        result=optimal_savings(orders,sources,menus)
-        self.assertEqual(result,{"savings_cents":400,"comparable_lines":1})
+        historical={
+            "ord-1": {
+                "order_id": "ord-1",
+                "eligible": True,
+                "order_date": "2026-11-18",
+                "freshness_summary": "same-day observation",
+                "providers": {
+                    "ubereats": {
+                        "snapshot_id": "snap-ue",
+                        "observed_date_ny": "2026-11-18",
+                        "day_gap": 0,
+                        "abs_day_gap": 0,
+                        "is_future": False,
+                        "freshness_label": "same-day observation",
+                        "items": [{"observed_name": "Pizza", "normalized_name": "pizza", "price_cents": 1200, "currency": "USD", "price_kind": "displayed"}],
+                    },
+                    "doordash": {
+                        "snapshot_id": "snap-dd",
+                        "observed_date_ny": "2026-11-18",
+                        "day_gap": 0,
+                        "abs_day_gap": 0,
+                        "is_future": False,
+                        "freshness_label": "same-day observation",
+                        "items": [{"observed_name": "Pizza", "normalized_name": "pizza", "price_cents": 1000, "currency": "USD", "price_kind": "displayed"}],
+                    },
+                },
+            }
+        }
+        orders=[{
+            "order_id": "ord-1",
+            "restaurant_id": "cafe-amherst",
+            "restaurant": "Cafe",
+            "provider": "Uber Eats",
+            "order_date": "2026-11-18",
+            "currency": "USD",
+            "items": [{"name": "Pizza", "quantity": 2, "receipt_amount_cents": 2400, "amount_basis": "line"}],
+        }]
+        result=optimal_savings(orders, sources, historical_menus=historical)
+        self.assertEqual(result["savings_cents"], 400)
+        self.assertEqual(result["comparable_lines"], 1)
     @patch.object(pipeline,"extract_image")
     @patch.object(pipeline,"upload_image",return_value="s3://bucket/key")
     @patch.object(pipeline,"normalize_image",return_value=b"png")

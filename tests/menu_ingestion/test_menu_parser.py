@@ -42,11 +42,12 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(rows[0]["price_cents"], 0)
         self.assertEqual(rejects, [])
 
-    def test_add_on_priced_item_is_excluded_without_guessing_price(self):
+    def test_add_on_priced_item_fails_listing_without_guessing_price(self):
         extra = card("Priced by add-ons").replace(ITEM, "11111111-1111-4111-8111-111111111111")
         rows, rejects, _ = parse_menu(page(card() + extra), STORE)
         self.assertEqual(len(rows), 1)
-        self.assertEqual(rejects[0]["severity"], "excluded")
+        self.assertEqual(rejects[0]["severity"], "error")
+        self.assertEqual(rejects[0]["kind"], "missing_price")
         with self.assertRaises(ValueError):
             parse_menu(page(extra), STORE)
     def test_ambiguous_sale_price_not_silently_selected(self):
