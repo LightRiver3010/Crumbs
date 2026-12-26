@@ -1,0 +1,73 @@
+version: 2
+
+models:
+  - name: dim_menu_items
+    description: One provider listing within a configured source; keyed stably without name or price.
+    columns:
+      - name: menu_item_id
+        tests:
+          - not_null:
+              config:
+                enabled: "{{ target.name == 'v2_dev' or var('enable_v2_models', false) }}"
+          - unique:
+              config:
+                enabled: "{{ target.name == 'v2_dev' or var('enable_v2_models', false) }}"
+      - name: restaurant_id
+        tests:
+          - not_null:
+              config:
+                enabled: "{{ target.name == 'v2_dev' or var('enable_v2_models', false) }}"
+      - name: provider
+        tests:
+          - accepted_values:
+              arguments:
+                values: ["ubereats", "doordash"]
+              config:
+                enabled: "{{ target.name == 'v2_dev' or var('enable_v2_models', false) }}"
+
+  - name: fact_menu_prices
+    description: Historical price and observed-name observations keyed by (snapshot_id, menu_item_id).
+    columns:
+      - name: observation_id
+        tests:
+          - not_null:
+              config:
+                enabled: "{{ target.name == 'v2_dev' or var('enable_v2_models', false) }}"
+                where: "{{ \"snapshot_id = '\" ~ var('snapshot_id') ~ \"'\" if var('snapshot_id', none) else '1=1' }}"
+          - unique:
+              config:
+                enabled: "{{ target.name == 'v2_dev' or var('enable_v2_models', false) }}"
+                where: "{{ \"snapshot_id = '\" ~ var('snapshot_id') ~ \"'\" if var('snapshot_id', none) else '1=1' }}"
+      - name: price_cents
+        tests:
+          - not_null:
+              config:
+                enabled: "{{ target.name == 'v2_dev' or var('enable_v2_models', false) }}"
+                where: "{{ \"snapshot_id = '\" ~ var('snapshot_id') ~ \"'\" if var('snapshot_id', none) else '1=1' }}"
+      - name: price_kind
+        tests:
+          - accepted_values:
+              arguments:
+                values: ["displayed", "starting_price"]
+              config:
+                enabled: "{{ target.name == 'v2_dev' or var('enable_v2_models', false) }}"
+                where: "{{ \"snapshot_id = '\" ~ var('snapshot_id') ~ \"'\" if var('snapshot_id', none) else '1=1' }}"
+
+  - name: mart_current_menu
+    description: Current approved menu catalog per source_id via current_menus whole-snapshot pointers.
+    columns:
+      - name: observation_id
+        tests:
+          - not_null:
+              config:
+                enabled: "{{ target.name == 'v2_dev' or var('enable_v2_models', false) }}"
+          - unique:
+              config:
+                enabled: "{{ target.name == 'v2_dev' or var('enable_v2_models', false) }}"
+      - name: snapshot_status
+        tests:
+          - accepted_values:
+              arguments:
+                values: ["approved"]
+              config:
+                enabled: "{{ target.name == 'v2_dev' or var('enable_v2_models', false) }}"

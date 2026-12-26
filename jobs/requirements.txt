@@ -1,0 +1,8 @@
+# Batch job image dependencies (mirrors airflow/composer/requirements.txt without Airflow).
+dbt-core>=1.11,<1.12
+dbt-bigquery>=1.11,<1.12
+boto3[crt]>=1.42,<2
+google-cloud-bigquery>=3.38,<4
+beautifulsoup4>=4.12,<5
+python-dotenv>=1,<2
+requests>=2.32,<3

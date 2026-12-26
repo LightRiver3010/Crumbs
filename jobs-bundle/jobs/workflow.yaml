@@ -1,0 +1,87 @@
+# Sequential orchestration for Crumbs on Cloud Run Jobs:
+#   1. crumbs-menu-ingest       (parallel per-source scrape & stage)
+#   2. crumbs-dbt-publish       (serialized dbt build/test + publish)
+#   3. crumbs-retention-cleanup (runs only after publish finishes; zero overlap)
+#
+# Deploy:
+#   gcloud workflows deploy crumbs-menu-pipeline `
+#     --project=hackumass26 --location=us-east4 --source=jobs/workflow.yaml
+
+main:
+  params: [args]
+  steps:
+    - init:
+        assign:
+          - project: ${default(map.get(args, "project"), "hackumass26")}
+          - region: ${default(map.get(args, "region"), "us-east4")}
+          - ingest_job: ${default(map.get(args, "ingest_job"), "crumbs-menu-ingest")}
+          - publish_job: ${default(map.get(args, "publish_job"), "crumbs-dbt-publish")}
+          - retention_job: ${default(map.get(args, "retention_job"), "crumbs-retention-cleanup")}
+          - run_retention: ${default(map.get(args, "run_retention"), true)}
+          - ingest_error: null
+          - publish_error: null
+          - retention_error: null
+
+    - run_ingest:
+        try:
+          call: googleapis.run.v2.projects.locations.jobs.run
+          args:
+            name: ${"projects/" + project + "/locations/" + region + "/jobs/" + ingest_job}
+            connector_params:
+              timeout: 1800
+          result: ingest_result
+        except:
+          as: e
+          # Individual source failures must not block healthy staged snapshots from publishing.
+          assign:
+            - ingest_error: ${e}
+
+    - run_build_and_publish:
+        try:
+          call: googleapis.run.v2.projects.locations.jobs.run
+          args:
+            name: ${"projects/" + project + "/locations/" + region + "/jobs/" + publish_job}
+            connector_params:
+              timeout: 2700
+          result: publish_result
+        except:
+          as: e
+          assign:
+            - publish_error: ${e}
+
+    - maybe_run_retention:
+        switch:
+          - condition: ${run_retention}
+            next: execute_retention
+        next: summarize
+
+    - execute_retention:
+        try:
+          call: googleapis.run.v2.projects.locations.jobs.run
+          args:
+            name: ${"projects/" + project + "/locations/" + region + "/jobs/" + retention_job}
+            connector_params:
+              timeout: 1200
+          result: retention_result
+        except:
+          as: e
+          # Cleanup failures are surfaced for alerting without revoking approved snapshots.
+          assign:
+            - retention_error: ${e}
+
+    - summarize:
+        assign:
+          - summary:
+              ingest_error: ${ingest_error}
+              publish_error: ${publish_error}
+              retention_error: ${retention_error}
+        next: check_errors
+
+    - check_errors:
+        switch:
+          - condition: ${ingest_error != null or publish_error != null or retention_error != null}
+            raise: ${summary}
+        next: done
+
+    - done:
+        return: ${summary}
